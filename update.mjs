@@ -1,6 +1,9 @@
 // Run daily. Fetches once, checks, then saves. On any problem it exits with an error and leaves the last good file alone.
 import { appendFile, readFile, writeFile, rename } from "node:fs/promises"
+import { ramadanSoon } from "./checks.mjs"
 import { build } from "./times.mjs"
+
+const NOTICE = 31 // days ahead to raise things
 
 const SOURCE = process.env.MAWAQIT_URL || "https://mawaqit.net/en/m/huda-birmingham"
 const OUT = process.env.OUT || new URL("./docs/prayer-times.json", import.meta.url).pathname
@@ -26,19 +29,21 @@ if (corrected.length) console.log("Clock change corrected: " + corrected.join(",
 
 // The report: shown on the run's page, and kept as one GitHub issue by the workflow.
 const day = (k) => new Intl.DateTimeFormat("en-GB", { timeZone: "UTC", weekday: "short", day: "numeric", month: "short", year: "numeric" }).format(new Date(k + "T12:00:00Z"))
-const today = now.slice(0, 10), soon = new Date(Date.now() + 31 * 86400000).toISOString().slice(0, 10)
-const ahead = odd.filter((o) => o.key >= today)
-const line = (o) => `- **${day(o.key)}, ${o.name} ${o.value}:** ${o.why}${o.key <= soon ? " ⚠️ within a month" : ""}`
+const today = now.slice(0, 10), soon = new Date(Date.now() + NOTICE * 86400000).toISOString().slice(0, 10)
+const later = odd.filter((o) => o.key > soon).length, ahead = odd.filter((o) => o.key >= today && o.key <= soon)
+const ramadan = ramadanSoon(new Date(today + "T12:00:00Z"), NOTICE)
+const line = (o) => `- **${day(o.key)}, ${o.name} ${o.value}:** ${o.why}`
 const part = (title, rows) => (rows.length ? [`### ${title}`, "", ...rows, ""] : [])
 const stale = age > 7 ? [`- Mawaqit gave a page made on ${day(sourceUpdated.slice(0, 10))}, so recent changes may be missing.`] : []
 const report = [
     ...part("Problems reading Mawaqit", [...stale, ...skipped.map((x) => `- Left out ${x}`)]),
+    ...part("Ramadan", ramadan ? [`- Ramadan is expected to start around ${day(ramadan)}. Check that the Ramadan times in Mawaqit are on this year's dates, as they may still be on last year's.`] : []),
     ...part("Probably mistakes", ahead.filter((o) => o.kind === "mistake").map(line)),
     ...part("Big overnight changes to confirm", ahead.filter((o) => o.kind === "change").map(line)),
 ]
-if (report.length) report.unshift("The website shows these times exactly as they are in Mawaqit. Please check them, and fix any mistakes in Mawaqit. This list updates itself every day.", "")
+if (report.length) report.unshift("The website shows these times exactly as they are in Mawaqit. Please check them, and fix any mistakes in Mawaqit. This covers the next month and updates itself every day.", "")
 await writeFile(process.env.REPORT || new URL("./report.md", import.meta.url).pathname, report.join("\n"))
-if (process.env.GITHUB_STEP_SUMMARY) await appendFile(process.env.GITHUB_STEP_SUMMARY, "## Prayer times to check\n\n" + (report.join("\n") || "Nothing looks wrong.") + "\n")
-const urgent = [...stale, ...skipped, ...ahead.filter((o) => o.key <= soon).map((o) => `${o.key}: ${o.name} ${o.value} ${o.why}`)]
+if (process.env.GITHUB_STEP_SUMMARY) await appendFile(process.env.GITHUB_STEP_SUMMARY, "## Prayer times to check\n\n" + (report.join("\n") || "Nothing to check in the next month.") + "\n")
+const urgent = [...stale, ...skipped, ...(ramadan ? [`Ramadan is expected around ${ramadan}: check the Ramadan times in Mawaqit`] : []), ...ahead.map((o) => `${o.key}: ${o.name} ${o.value} ${o.why}`)]
 urgent.forEach((w) => console.log((process.env.GITHUB_ACTIONS ? "::warning::" : "Check soon: ") + w.replace(/^- /, "")))
-console.log(`${ahead.length} times to check in the year ahead`)
+console.log(`${ahead.length} to check in the next month, ${later} later in the year`)

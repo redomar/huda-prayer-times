@@ -1,5 +1,6 @@
 import test from "node:test"
 import assert from "node:assert/strict"
+import { ramadanSoon } from "./checks.mjs"
 import { build as buildYear, readDay, solarNoon, ukOffset } from "./times.mjs"
 const build = (html, now) => buildYear(html, now, 120)
 
@@ -66,6 +67,13 @@ test("every single wrong start time is caught, for every prayer and month", () =
 test("jama'ah: one odd day is a mistake, a lasting jump is a change to confirm", () => {
     assert.deepEqual(oddOnes((c) => { for (let k = 1; k <= 31; k++) c.iqamaCalendar[6][k][1] = k === 11 ? "13:30" : "13:45"; for (const m of [5, 7]) for (const k in c.iqamaCalendar[m]) c.iqamaCalendar[m][k][1] = "13:45" }).filter((x) => /2027-07/.test(x)), ["mistake 2027-07-11 Dhuhr jama'ah 13:30"])
     assert.deepEqual(oddOnes((c) => { for (let k = 1; k <= 31; k++) c.iqamaCalendar[0][k][0] = k < 15 ? "07:35" : "07:00" }).filter((x) => /2027-01/.test(x)), ["change 2027-01-15 Fajr jama'ah 07:00"])
+})
+test("small slips and usual changes are ignored", () => {
+    assert.deepEqual(oddOnes((c) => { const t = c.calendar[0][27][3]; c.calendar[0][27][3] = hm(+t.slice(0, 2) * 60 + +t.slice(3) + 3) }), [])
+    assert.deepEqual(oddOnes((c) => { for (let k = 1; k <= 31; k++) c.iqamaCalendar[0][k][0] = k < 15 ? "07:35" : "07:05" }).filter((x) => /2027-01-(?!01)/.test(x)), [])
+})
+test("Ramadan is raised once it is within a month", () => {
+    assert.equal(ramadanSoon(at("2027-01-05"), 31), null); assert.equal(ramadanSoon(at("2027-01-10"), 31), "2027-02-08"); assert.equal(ramadanSoon(at("2027-02-09"), 31), null)
 })
 test("Isha moving for summer is not called a mistake", () => {
     const got = oddOnes((c) => { for (const k in c.calendar[5]) { c.calendar[5][k][5] = c.calendar[5][k][4]; c.iqamaCalendar[5][k][4] = "+0" } })
