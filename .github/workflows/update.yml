@@ -7,6 +7,7 @@ permissions:
   contents: write
   pages: write
   id-token: write
+  issues: write
 concurrency: update
 jobs:
   update:
@@ -15,17 +16,39 @@ jobs:
     environment:
       name: github-pages
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
-        with: { node-version: 22 }
-      - run: node --test
-      - run: node update.mjs
-      - run: |
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with: { node-version: 24 }
+      - name: Test the script
+        run: node --test
+      - name: Get the times from Mawaqit
+        run: node update.mjs
+      - name: Save them
+        run: |
           git config user.name "prayer-times"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git add docs/prayer-times.json
           git commit -m "Prayer times $(date -u +%F)"
           git push
-      - uses: actions/upload-pages-artifact@v3
+      - name: Put the file online
+        uses: actions/upload-pages-artifact@v5
         with: { path: docs }
-      - uses: actions/deploy-pages@v4
+      - uses: actions/deploy-pages@v5
+      - name: Update the list of times to check
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+          OWNER: ${{ github.repository_owner }}
+          TITLE: Prayer times to check in Mawaqit
+        run: |
+          n=$(gh issue list --state open --limit 100 --json number,title,author -q '[.[] | select(.title == env.TITLE and .author.is_bot)][0].number // empty')
+          if [ ! -s report.md ]; then
+            [ -z "$n" ] || gh issue close "$n" --comment "Nothing looks wrong any more."
+          elif [ -z "$n" ]; then
+            gh issue create --title "$TITLE" --body-file report.md --assignee "$OWNER"
+          else
+            gh issue view "$n" --json body -q .body > old.md
+            new=$(grep '^- ' report.md | grep -Fxv -f old.md || true)
+            gh issue edit "$n" --body-file report.md
+            [ -z "$new" ] || printf 'New or now within a month:\n\n%s\n' "$new" | gh issue comment "$n" --body-file -
+          fi

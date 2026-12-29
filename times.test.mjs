@@ -21,9 +21,9 @@ function fake(edit = () => {}, extra = {}) {
 const at = (s) => new Date(s + "T08:00:00Z")
 
 test("covers 120 days from the 1st, across the new year", () => {
-    const { data, warnings, corrected } = build(fake(), at("2026-12-29")), keys = Object.keys(data.days)
+    const { data, corrected } = build(fake(), at("2026-12-29")), keys = Object.keys(data.days)
     assert.equal(keys.length, 120); assert.equal(keys[0], "2026-12-01"); assert.ok(data.days["2027-01-01"])
-    assert.deepEqual(data.jumuah, ["12:30", "13:15"]); assert.deepEqual(warnings, [])
+    assert.deepEqual(data.jumuah, ["12:30", "13:15"]);
     assert.deepEqual(corrected, ["2027-03-28"])
 })
 test("2027 clock changes are moved to the right days", () => {
@@ -44,9 +44,32 @@ test("+0 becomes the start time", () => {
 test("29 February only in leap years", () => {
     assert.ok(!build(fake(), at("2027-02-05")).data.days["2027-02-29"]); assert.ok(build(fake(), at("2028-02-05")).data.days["2028-02-29"])
 })
-test("a likely typing mistake is reported, not changed", () => {
-    const { data, warnings } = build(fake((c) => { c.calendar[0][27][3] = "14:09" }), at("2027-01-05"))
-    assert.equal(data.days["2027-01-27"][3], "14:09"); assert.ok(warnings.some((w) => /2027-01-27: asr/.test(w)))
+const oddOnes = (edit, now = at("2027-01-05")) => buildYear(fake(edit), now).odd.map((o) => `${o.kind} ${o.key} ${o.name} ${o.value}`)
+test("a clean year has nothing to report", () => assert.deepEqual(oddOnes(), []))
+test("a typing mistake is reported with a suggestion, not changed", () => {
+    const { data, odd } = buildYear(fake((c) => { c.calendar[5][9][3] = "14:09" }), at("2027-01-05"))
+    assert.equal(data.days["2027-06-09"][3], "14:09"); assert.equal(odd.length, 1)
+    assert.equal(odd[0].key + odd[0].name + odd[0].kind, "2027-06-09Asr startmistake")
+    const right = buildYear(fake(), at("2027-01-05")).data.days["2027-06-09"][3], guess = odd[0].why.match(/about (\d\d):(\d\d)/)
+    assert.ok(Math.abs(+guess[1] * 60 + +guess[2] - (+right.slice(0, 2) * 60 + +right.slice(3))) <= 1)
+})
+test("every single wrong start time is caught, for every prayer and month", () => {
+    const missed = [], extra = []
+    for (let m = 0; m < 12; m += 3) for (let k = 0; k < 6; k++) for (const by of [-60, -10, 5, 10, 60]) {
+        if (k === 2 && Math.abs(by) === 60) continue // an hour on Dhuhr moves the whole day, which is the clock correction
+        const got = oddOnes((c) => { const t = c.calendar[m][14][k]; c.calendar[m][14][k] = hm(+t.slice(0, 2) * 60 + +t.slice(3) + by); c.iqamaCalendar[m][14] = c.iqamaCalendar[m][14].map((x, i) => (i === [0, -1, 1, 2, 3, 4][k] ? "+20" : x)) })
+        const hit = got.filter((x) => x.includes(`-${String(m + 1).padStart(2, "0")}-14 ${["Fajr", "Sunrise", "Dhuhr", "Asr", "Maghrib", "Isha"][k]} start`))
+        if (!hit.length) missed.push([m + 1, k, by]); if (got.some((x) => !/-14 /.test(x))) extra.push([m + 1, k, by, got])
+    }
+    assert.deepEqual(missed, []); assert.deepEqual(extra, [])
+})
+test("jama'ah: one odd day is a mistake, a lasting jump is a change to confirm", () => {
+    assert.deepEqual(oddOnes((c) => { for (let k = 1; k <= 31; k++) c.iqamaCalendar[6][k][1] = k === 11 ? "13:30" : "13:45"; for (const m of [5, 7]) for (const k in c.iqamaCalendar[m]) c.iqamaCalendar[m][k][1] = "13:45" }).filter((x) => /2027-07/.test(x)), ["mistake 2027-07-11 Dhuhr jama'ah 13:30"])
+    assert.deepEqual(oddOnes((c) => { for (let k = 1; k <= 31; k++) c.iqamaCalendar[0][k][0] = k < 15 ? "07:35" : "07:00" }).filter((x) => /2027-01/.test(x)), ["change 2027-01-15 Fajr jama'ah 07:00"])
+})
+test("Isha moving for summer is not called a mistake", () => {
+    const got = oddOnes((c) => { for (const k in c.calendar[5]) { c.calendar[5][k][5] = c.calendar[5][k][4]; c.iqamaCalendar[5][k][4] = "+0" } })
+    assert.deepEqual(got.filter((x) => /start/.test(x)), [])
 })
 test("one unreadable day is left out, the rest are kept", () => {
     const { data, skipped } = build(fake((c) => { c.iqamaCalendar[0][9][0] = "soon" }), at("2027-01-05"))
