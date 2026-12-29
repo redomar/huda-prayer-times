@@ -1,0 +1,1 @@
+{ "name": "website-prayer-times", "private": true, "type": "module", "scripts": { "update": "node update.mjs", "test": "node --test" } }
